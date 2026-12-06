@@ -22,6 +22,9 @@ import { clientStatusMessage, forActor } from '../hosting/statusMessage';
 import { demuxBuffer, isoOfDockerTs } from '../logs/dockerLogs';
 import { platformSettings } from '../platformSettings';
 import { loadStack } from './access';
+import { filesService } from '../files/files.service';
+import { parseBody } from '../docker/parseBody';
+import { z } from 'zod';
 import { removeVolume, unpauseContainer } from './appDocker';
 import { catalogService } from './catalog.service';
 import { renderFieldValues, syncCatalogEnv } from './catalog/render';
@@ -46,6 +49,9 @@ import { sleepManager } from './sleep';
 import { pullGitSource, removeStackTree, uploadZipSource } from './sources';
 import { checkStackUpdates } from './updates';
 import { appsWorker } from './worker';
+
+/** POST /stacks/:id/source/zip-file body. */
+const zipFileSchema = z.object({ path: z.string().trim().min(1).max(4096) }).strict();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Docker applications of the hosting accounts (docs/P4b-PLAN.md §5, §6.1).
@@ -727,6 +733,28 @@ export const appsService = {
     emitStack(stack, 'updated');
     if (stack.status === 'draft') await startAction((await loadStackRow(id))!, 'deploy', 'user', { userId: actor.userId });
     return this.get(actor, id);
+  },
+
+  /**
+   * zip source from a ZIP already in the files of the stack's account (virtual path /staging/<site>/… or
+   * /data/<site>/…, e.g. dropped over SFTP): JSON body for a client that cannot send a raw one (the personal
+   * tokens' MCP api_request). apps.manage on the stack + files.manage on its account.
+   */
+  async uploadZipFromFile(req: Request, actor: HostingActor, id: number, body: unknown): Promise<AppStackDetail> {
+    const stack = await stackFor(actor, id, 'apps.manage');
+    // Body validated after the access check (an invisible stack is a 404 whatever the body).
+    const { path: filePath } = parseBody(zipFileSchema, body);
+    const account = await loadAccount(actor, Number(stack.account_id), 'files.manage');
+    const { stream } = await filesService.open(account, filePath);
+    if (stream.status !== 200) {
+      stream.body.destroy();
+      throw new AppError(404, 'File not found', 'notFound');
+    }
+    try {
+      return await this.uploadZip(req, actor, id, stream.body);
+    } finally {
+      stream.body.destroy();
+    }
   },
 
   /** git source: fetch now; redeploys when a new commit is found and autoDeploy (or `deploy`). */

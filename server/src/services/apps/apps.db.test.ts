@@ -597,6 +597,51 @@ volumes:
   assert.equal(u.body.code, 'composeInvalid');
   assert.ok(fs.existsSync(path.join(dataRoot, 'accounts', String(other), 'apps', String(zipped), 'src', 'html', 'index.html')), 'previous source kept');
   assert.ok(!fs.existsSync(path.join(dataRoot, 'accounts', String(other), 'apps', String(zipped), 'src.new')), 'staged tree removed');
+
+  // zip-file: the same ZIP taken from the account's files (JSON body), files.manage of the account needed too
+  {
+    const { setFilesDeps } = await import('../files/files.service');
+    const { Readable } = await import('stream');
+    const zipBytes = makeZip([
+      { name: 'docker-compose.yml', data: Buffer.from('services:\n  web:\n    image: nginx:1.27\n    expose: ["80"]\n    volumes: ["./site:/usr/share/nginx/html"]\n') },
+      { name: 'site/index.html', data: Buffer.from('<h1>from file</h1>') },
+    ]);
+    const opened: string[] = [];
+    setFilesDeps({
+      hostd: {
+        openContent: async (_t: unknown, rel: string) => {
+          opened.push(rel);
+          const found = rel.endsWith('app.zip');
+          return { status: found ? 200 : 404, headers: {}, body: Readable.from(found ? [zipBytes] : []) };
+        },
+      } as never,
+    });
+    const fromFile = async (who: Who, id: number, body: unknown) => {
+      const res = await fetch(`${base}/apps/stacks/${id}/source/zip-file`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-user': String(who.user), 'x-tenant': String(who.tenant) }, body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() as { data?: any; code?: string } };
+    };
+    try {
+      u = await fromFile(asManager, zipped, { path: '/data/site/app.zip' });
+      assert.equal(u.status, 404, 'stack of another account');
+      u = await fromFile(asOther, zipped, { path: '/data/site/app.zip' });
+      assert.equal(u.status, 403, 'apps.manage alone does not read the files');
+      assert.equal(opened.length, 0);
+      await db('account_users').where({ user_id: clientOther, account_id: other }).update({ capabilities: JSON.stringify(['apps.manage', 'files.manage']) });
+      u = await fromFile(asOther, zipped, { path: '/data/site/missing.zip' });
+      assert.equal(u.status, 404);
+      u = await fromFile(asOther, zipped, { nope: 1 });
+      assert.equal(u.status, 400);
+      await whenStackIdle(zipped);
+      u = await fromFile(asOther, zipped, { path: '/data/site/app.zip' });
+      assert.equal(u.status, 200, JSON.stringify(u.body));
+      assert.equal(fs.readFileSync(path.join(dataRoot, 'accounts', String(other), 'apps', String(zipped), 'src', 'site', 'index.html'), 'utf8'), '<h1>from file</h1>');
+    } finally {
+      setFilesDeps(null);
+      await db('account_users').where({ user_id: clientOther, account_id: other }).update({ capabilities: JSON.stringify(['apps.manage']) });
+    }
+  }
   r = await call('PUT', `/apps/stacks/${zipped}`, asOther, { git: { repoUrl: 'https://git.example.com/r' } });
   assert.equal(r.body.code, 'sourceTypeMismatch');
   r = await call('DELETE', `/apps/stacks/${zipped}`, asOther, { confirm: 'zipped', removeVolumes: true });

@@ -26,6 +26,9 @@ import { accountTarget } from '../services/restrictions/targets';
 //   PUT    /stacks/:id/env             AppEnvUpdate            → AppEnvSaveResult                (apps.manage; secret without value = unchanged)
 //   GET    /stacks/:id/env-template                            → AppEnvTemplate                  (apps.manage; .env example of the source)
 //   POST   /stacks/:id/source/zip      application/zip body    → AppStackDetail                  (apps.manage; source zip)
+//   POST   /stacks/:id/source/zip-file { path }                → AppStackDetail                  (apps.manage + files.manage of the stack's account;
+//                                                                                                   source zip: a ZIP already in the account's files, /staging/<site>/… or
+//                                                                                                   /data/<site>/… as in /accounts/:id/files, e.g. dropped over SFTP; 404 notFound)
 //   POST   /stacks/:id/source/pull     { deploy?: boolean }    → { commit, changed, deployment } (apps.manage; source git)
 //   POST   /stacks/:id/actions         AppActionRequest        → AppDeployment (202)             (apps.manage)
 //   GET    /stacks/:id/deployments?limit&offset                → { items: AppDeployment[], total } (read)
@@ -332,6 +335,13 @@ router.post('/stacks/:id/source/zip', heavyOpLimiter, async (req, res, next) => 
     if (!req.readableEnded) req.resume();
     next(err);
   }
+});
+
+router.post('/stacks/:id/source/zip-file', heavyOpLimiter, async (req, res, next) => {
+  try {
+    const actor = await resolveActor(req);
+    res.json({ success: true, data: await appsService.uploadZipFromFile(req, actor, idParam(req), req.body) });
+  } catch (err) { next(err); }
 });
 
 router.post('/stacks/:id/source/pull', heavyOpLimiter, async (req, res, next) => {
