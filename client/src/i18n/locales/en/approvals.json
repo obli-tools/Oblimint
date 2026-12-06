@@ -98,6 +98,7 @@
       "keyCannotDecide": "An access key can never confirm, approve or deny a request.",
       "expired": "This request expired.",
       "notPending": "This request was already decided."
-    }
+    },
+    "viaPersonalToken": "{{who}}, via the personal token « {{key}} »"
   }
 }

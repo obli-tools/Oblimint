@@ -18,7 +18,7 @@ declare module 'express-session' {
 
 export function stampSessionIp(req: Request, _res: Response, next: NextFunction): void {
   try {
-    if (req.session?.userId) {
+    if (req.session?.userId && !req.personalToken) {
       const addr = clientAddress(req);
       if (addr.ip && !addr.relay && req.session.ip !== addr.ip) req.session.ip = addr.ip.slice(0, 64);
     }

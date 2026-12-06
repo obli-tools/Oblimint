@@ -6,7 +6,8 @@ import { identityMailLimiter, stepUpLimiter } from '../middleware/rateLimiter';
 import { AppError } from '../middleware/errorHandler';
 import { comparePassword, hashPassword } from '../utils/crypto';
 import { auditService } from '../services/audit.service';
-import { checkFactorManagement, sendStepUpFailure } from '../services/stepUp';
+import { checkActionStepUp, checkFactorManagement, sendStepUpFailure } from '../services/stepUp';
+import { personalTokensService } from '../services/personalTokens/personalTokens.service';
 import { identityService } from '../services/identity/identity.service';
 import { updateProfileSchema, changePasswordSchema, type UpdateProfileInput, type ChangePasswordInput } from '../validators/profile.schema';
 
@@ -192,6 +193,38 @@ router.delete('/avatar', async (req, res, next) => {
   try {
     await db('users').where({ id: req.session.userId }).update({ avatar: null, updated_at: new Date() });
     res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
+// ── Personal access tokens (obp_…, services/personalTokens) ──────────────────
+// Session only: a token never reaches /api/profile (denyRules.ts), so a token never creates nor revokes tokens.
+//   GET    /personal-tokens           → PersonalToken[] (the user's own, newest first)
+//   GET    /personal-tokens/options   → PersonalTokenOptions (rights he holds, his workspaces, IP policy)
+//   POST   /personal-tokens  PersonalTokenCreate → PersonalTokenCreated (201; secret shown ONCE)
+//          needs a FRESH second factor (401 twoFactorRequired → prompt; no factor: 403 twoFactorNotEnrolled; never a trusted IP)
+//   DELETE /personal-tokens/:id       → PersonalToken (revoked; its live pending actions cancelled)
+router.get('/personal-tokens', async (req, res, next) => {
+  try { res.json({ success: true, data: await personalTokensService.list(req.session.userId!) }); } catch (err) { next(err); }
+});
+
+router.get('/personal-tokens/options', async (req, res, next) => {
+  try { res.json({ success: true, data: await personalTokensService.options(req.session.userId!, req) }); } catch (err) { next(err); }
+});
+
+router.post('/personal-tokens', stepUpLimiter, async (req, res, next) => {
+  try {
+    if (req.personalToken || req.apiKey) throw new AppError(403, 'A token never creates a token', 'tokenForbidden');
+    const outcome = await checkActionStepUp(req, 'profile.personal_token', { allowTrustedIp: false });
+    if (!outcome.ok) { sendStepUpFailure(res, outcome); return; }
+    res.status(201).json({ success: true, data: await personalTokensService.create(req, req.session.userId!, req.body ?? {}) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/personal-tokens/:id', async (req, res, next) => {
+  try {
+    if (req.personalToken || req.apiKey) throw new AppError(403, 'A token never revokes a token', 'tokenForbidden');
+    const userId = req.session.userId!;
+    res.json({ success: true, data: await personalTokensService.revoke(req, userId, userId, Number(req.params.id)) });
   } catch (err) { next(err); }
 });
 

@@ -6,6 +6,7 @@ import { db } from '../../db';
 import { AppError } from '../../middleware/errorHandler';
 import { permissionService } from '../permission.service';
 import { accountContained, isAccountContained } from '../containment/guard';
+import { adminBypassAllowed, clampCaps } from '../personalTokens/context';
 import { clientCapabilities, type AccountRow, type DomainRow, type SiteRow } from './rows';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -217,11 +218,13 @@ export async function actorForUser(userId: number, tenantId: number): Promise<Ho
       .select('au.account_id', 'au.capabilities', 'a.contained_at') as Array<{ account_id: number; capabilities: unknown; contained_at: Date | string | null }>;
     const accounts = new Map<number, ReadonlySet<ClientCapability>>();
     // Contained account (services/containment): membership only, 'read'. Every capability is off whatever the surface.
-    for (const r of rows) accounts.set(Number(r.account_id), new Set(r.contained_at ? [] : clientCapabilities(r.capabilities)));
+    // A personal token keeps only its capabilities (services/personalTokens/context.ts).
+    for (const r of rows) accounts.set(Number(r.account_id), new Set(r.contained_at ? [] : clampCaps(userId, clientCapabilities(r.capabilities))));
     return { kind: 'client', userId, tenantId, accounts };
   }
 
-  if (user.role === 'admin') {
+  // Under a personal token without the platform administration, a platform admin is a member like any other.
+  if (user.role === 'admin' && adminBypassAllowed(userId)) {
     return { kind: 'staff', userId, tenantId, globalView: isMasterTenant(tenantId), caps: '*' };
   }
   const caps = new Set(await permissionService.listUserTenantCapabilities(userId, tenantId));

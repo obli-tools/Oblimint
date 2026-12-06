@@ -32,7 +32,7 @@ export function recoveryGraceActive(req: Request, now: number = Date.now()): boo
 
 export async function checkFactorManagement(req: Request, actionKey: string): Promise<StepUpOutcome> {
   const userId = req.session?.userId;
-  if (!userId) return { ok: false, status: 401, body: { success: false, error: 'Authentication required' } };
+  if (!userId || req.personalToken) return { ok: false, status: 401, body: { success: false, error: 'Authentication required' } };
   const row = await db('users').where({ id: userId })
     .first('totp_enabled', 'totp_secret', 'password_hash', 'foreign_source') as {
       totp_enabled: boolean; totp_secret: string | null; password_hash: string | null; foreign_source: string | null;
@@ -165,7 +165,8 @@ async function noteSsoTotp(userId: number, enabled: boolean): Promise<void> {
 
 export async function checkActionStepUp(req: Request, actionKey: string, opts: ActionStepUpOptions = {}): Promise<ActionStepUpOutcome> {
   const userId = req.session?.userId;
-  if (!userId || req.apiKey) return { ok: false, status: 401, body: { success: false, error: 'Authentication required' } };
+  // An agent (access key, personal token) never answers a code prompt: refused (the gate files a pending action instead).
+  if (!userId || req.apiKey || req.personalToken) return { ok: false, status: 401, body: { success: false, error: 'Authentication required' } };
   const user = await db('users').where({ id: userId })
     .first('is_active', 'kind', 'totp_enabled', 'totp_secret', 'foreign_source', 'foreign_id', 'sso_totp_enabled') as {
       is_active: boolean; kind: string; totp_enabled: boolean; totp_secret: string | null; foreign_source: string | null; foreign_id: number | null;

@@ -1,5 +1,6 @@
 import type { UserPermissions } from '@oblimint/shared';
 import { db } from '../db';
+import { clampCaps, tokenKeeps } from './personalTokens/context';
 
 function capsOf(raw: unknown): string[] {
   const caps = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -41,6 +42,8 @@ async function capabilityRole(userId: number, tenantId: number): Promise<string 
 // login holds none (capabilityRole).
 export const permissionService = {
   async userHasTenantCapability(userId: number, tenantId: number, capability: string): Promise<boolean> {
+    // A personal token (services/personalTokens) narrows the user's capabilities: never adds any.
+    if (!tokenKeeps(userId, capability)) return false;
     const role = await capabilityRole(userId, tenantId);
     if (!role) return false;
     if (role === 'admin') return true;
@@ -50,6 +53,11 @@ export const permissionService = {
 
   /** Every capability of the user on the tenant (a tenant admin: the union of all sets). */
   async listUserTenantCapabilities(userId: number, tenantId: number): Promise<string[]> {
+    return clampCaps(userId, await this.listUnclampedTenantCapabilities(userId, tenantId));
+  },
+
+  /** listUserTenantCapabilities without a personal token's clamp (what the user really holds: the token options). */
+  async listUnclampedTenantCapabilities(userId: number, tenantId: number): Promise<string[]> {
     const role = await capabilityRole(userId, tenantId);
     if (!role) return [];
     if (role === 'admin') {

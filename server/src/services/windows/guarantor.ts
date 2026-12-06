@@ -2,6 +2,7 @@ import { db } from '../../db';
 import { isAccountContained } from '../containment/guard';
 import { permissionService } from '../permission.service';
 import { clientCapabilities } from '../hosting/rows';
+import { adminBypassAllowed, clampCaps } from '../personalTokens/context';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // "Guarantor" of an unattended publication path (site API token, scheduled
@@ -38,10 +39,10 @@ export async function userCanPublish(userId: number | null | undefined, target: 
         .andWhere('a.tenant_id', target.tenantId)
         .first('au.capabilities') as { capabilities: unknown } | undefined;
       if (!row) return false;
-      const caps = new Set<string>(clientCapabilities(row.capabilities));
+      const caps = new Set<string>(clampCaps(Number(userId), clientCapabilities(row.capabilities)));
       return caps.has('releases.publish') && caps.has('sites.manage');
     }
-    if (user.role === 'admin') return true;
+    if (user.role === 'admin' && adminBypassAllowed(Number(userId))) return true;
     // Staff: releases.publish and sites.manage both map to the staff capability 'sites.manage' (access.ts).
     const caps = await permissionService.listUserTenantCapabilities(Number(userId), target.tenantId);
     return caps.includes('sites.manage');

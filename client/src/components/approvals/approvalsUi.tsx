@@ -70,6 +70,7 @@ export function useTick(enabled = true): number {
 export function requesterLine(a: PendingAction, t: TFunction): string {
   const who = a.requestedBy?.displayName || a.requestedBy?.username || (a.requestedBy ? `#${a.requestedBy.id}` : '—');
   if (a.via === 'key' && a.apiKey) return t('approvals.viaKey', { who, key: a.apiKey.name, defaultValue: '{{who}}, via the access key « {{key}} »' });
+  if (a.via === 'personal') return t('approvals.viaPersonalToken', { who, key: a.personalToken?.name ?? '?', defaultValue: '{{who}}, via the personal token « {{key}} »' });
   if (a.via === 'connector') return t('approvals.viaConnector', { who, key: a.apiKey?.name ?? 'Claude', defaultValue: '{{who}}, via the connector « {{key}} »' });
   return t('approvals.viaPanel', { who, defaultValue: '{{who}}, in the panel' });
 }

@@ -168,6 +168,9 @@ async function startNormalMode(): Promise<void> {
     await db.destroy();
   });
   listen(server, 'panel');
+  // The personal tokens' MCP calls the panel API through this very listener (loopback).
+  const { setPanelLoopback } = await import('./services/personalTokens/mcp');
+  setPanelLoopback({ port: config.port, tls: server instanceof https.Server });
 
   // The edge container fronts the panel: trust its exact addresses for
   // X-Forwarded-For (rate-limit keys, audit IPs). Needs Docker.

@@ -253,7 +253,7 @@ export function ApprovalsPage() {
               <span className="text-[11px] text-text-secondary">{actionLabel(t, a.action)}</span>
               <span className="text-[10px] font-mono text-text-muted">#{a.id}</span>
               {a.via !== 'panel' && (
-                <span className="inline-flex items-center gap-1 text-[10px] text-text-muted"><KeyRound size={10} /> {a.apiKey?.name ?? a.via}</span>
+                <span className="inline-flex items-center gap-1 text-[10px] text-text-muted"><KeyRound size={10} /> {a.apiKey?.name ?? a.personalToken?.name ?? a.via}</span>
               )}
               {isMaster && <TenantBadge tenantId={a.tenantId} />}
             </div>

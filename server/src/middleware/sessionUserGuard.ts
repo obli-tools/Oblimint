@@ -92,6 +92,9 @@ function staleCredentials(sess: SessionLike, state: NonNullable<UserState>): boo
 }
 
 export async function sessionUserGuard(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  // A personal token's synthetic session was checked by personalTokenAuth (user, force_2fa, clamp): its role
+  // must NOT be reset to the database role here (that would undo the clamp of the platform administration).
+  if (req.personalToken) { next(); return; }
   const userId = Number(req.session?.userId);
   if (!Number.isInteger(userId) || userId <= 0) { next(); return; }
   try {

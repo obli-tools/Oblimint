@@ -170,6 +170,12 @@ export function createApp(): express.Express {
   // API limiter (logged-out visitors sharing an address must not lock each
   // other out of the login page).
   if (!config.isDev || process.env.SERVE_CLIENT === 'true') serveClient(app);
+  // Personal tokens (Bearer obp_… on /api/* and /mcp): a synthetic session, set BEFORE the session
+  // middleware (which then does nothing: no cookie, no store). services/personalTokens/middleware.ts.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const personalTokens = require('./services/personalTokens/middleware') as typeof import('./services/personalTokens/middleware');
+  app.use(personalTokens.personalTokenFailureLimiter);
+  app.use(personalTokens.personalTokenAuth);
   app.use(sessionMiddleware);
   app.use(captureStepUpProof);
   app.use(sessionUserGuard);
@@ -177,11 +183,15 @@ export function createApp(): express.Express {
   app.use(stampSessionIp);
   app.use(apiLimiter);
   app.use(userApiLimiter);
+  app.use(personalTokens.personalTokenLimiter);
   // force_2fa: a session without TOTP only reaches the 2FA setup routes.
   app.use(twoFactorPolicyGuard);
   // P2 (hostd-firewall): sessions that passed 2FA refresh their auto-2fa grants. Never blocks.
   app.use(accessGrantTouch);
 
+  // MCP toolset of the personal tokens (Bearer obp_…): handled here, the rest goes on to the keys' MCP.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  app.use('/mcp', require('./services/personalTokens/mcp').personalMcpRouter);
   // MCP server of the API access keys (Bearer obk_… or a connector's OAuth token, no session): services/apiKeys/mcp.ts.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   app.use('/mcp', require('./services/apiKeys/mcp').mcpRouter);

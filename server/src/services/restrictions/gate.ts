@@ -105,7 +105,15 @@ function approvalIdOf(req: Request, spec: GateSpec): number | null {
   return n;
 }
 
+/** A request of an agent (access key, connector or personal token): never a TOTP prompt, a pending action instead. */
+export function isAgentRequest(req: Request): boolean {
+  return !!req.apiKey || !!req.personalToken;
+}
+
 function principalOf(req: Request): Principal {
+  if (req.personalToken) {
+    return { userId: req.personalToken.userId, apiKeyId: null, personalTokenId: req.personalToken.id, apiKeyName: req.personalToken.name, via: 'personal' };
+  }
   if (req.apiKey) {
     return { userId: req.apiKey.creatorId, apiKeyId: req.apiKey.id, apiKeyName: req.apiKey.name, via: req.apiKey.kind === 'connector' ? 'connector' : 'key' };
   }
@@ -168,7 +176,7 @@ export async function gateAction(req: Request, spec: GateSpec): Promise<GateResu
   const secret = SECRET_IS_THE_ACTION.has(def.key) && hasSecret(spec.secretParams);
 
   // Panel, 'sensitive' (or 'restricted' whose mandatory secret is the whole action).
-  if (!req.apiKey && (level === 'sensitive' || secret)) {
+  if (!isAgentRequest(req) && (level === 'sensitive' || secret)) {
     const outcome = await checkActionStepUp(req, def.key, { allowTrustedIp: level === 'sensitive' });
     if (!outcome.ok) throw new ResponseError(outcome.status, outcome.body);
     return { via: 'totp' };
@@ -186,7 +194,7 @@ export async function gateAction(req: Request, spec: GateSpec): Promise<GateResu
   }
 
   // A confirmation is given by the key's owner with his code: he must have one.
-  const kind = req.apiKey && level === 'sensitive' ? 'confirm' : 'approve';
+  const kind = isAgentRequest(req) && level === 'sensitive' ? 'confirm' : 'approve';
   if (kind === 'confirm' && !(await userHasSecondFactor(principal.userId))) throw notEnrolled(def.key);
 
   // An agent that insists finds its live request: no approver computation, no new notification.
@@ -195,7 +203,7 @@ export async function gateAction(req: Request, spec: GateSpec): Promise<GateResu
   if (!live && kind === 'approve') {
     approvers = await eligibleApprovers(def, spec.target, principal.userId);
     if (approvers.length === 0) {
-      if (def.key === 'restrictions.manage' && !req.apiKey && req.session?.role === 'admin') return lockoutEscape(req, def.key);
+      if (def.key === 'restrictions.manage' && !isAgentRequest(req) && req.session?.role === 'admin') return lockoutEscape(req, def.key);
       throw noEligibleApprover(def.key);
     }
   }
@@ -213,7 +221,7 @@ export async function gateAction(req: Request, spec: GateSpec): Promise<GateResu
     }));
   }
 
-  if (req.apiKey) throw await keyRequired(row, created, req, approvers);
+  if (isAgentRequest(req)) throw await keyRequired(row, created, req, approvers);
 
   if (created) await announceCreated(req, row, approvers);
   const data: PendingApprovalResponse = {

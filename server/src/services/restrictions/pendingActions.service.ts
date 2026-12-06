@@ -16,6 +16,7 @@ import { checkActionStepUp } from '../stepUp';
 import { tfaTrustService } from '../tfaTrust.service';
 import { deliverToRecipients, type Recipient } from '../usage/userNotifications.service';
 import { canApprove, eligibleApprovers, isPlatformAdminApprover } from './approvers';
+import { adminBypassAllowed } from '../personalTokens/context';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pending actions (spec §3.4): a confirmation ('sensitive' through a key /
@@ -42,6 +43,7 @@ export interface PendingActionRow {
   kind: PendingActionKind;
   requested_by: number;
   api_key_id: number | null;
+  personal_token_id?: number | null;
   via: PendingActionVia;
   request_ip: string | null;
   user_agent: string | null;
@@ -65,6 +67,8 @@ export interface Principal {
   userId: number;
   apiKeyId: number | null;
   apiKeyName?: string | null;
+  /** A personal token (services/personalTokens): its requests are its own, as a key's are. */
+  personalTokenId?: number | null;
   via: PendingActionVia;
 }
 
@@ -123,6 +127,10 @@ async function whoText(row: PendingActionRow): Promise<string> {
     const k = await db('api_keys').where({ id: row.api_key_id }).first('name') as { name: string } | undefined;
     via = row.via === 'connector' ? ` via le connecteur « ${k?.name ?? row.api_key_id} »` : ` via la clé « ${k?.name ?? row.api_key_id} »`;
   }
+  if (row.personal_token_id) {
+    const p = await db('personal_tokens').where({ id: row.personal_token_id }).first('name') as { name: string } | undefined;
+    via = ` via le jeton personnel « ${p?.name ?? row.personal_token_id} »`;
+  }
   const from = row.request_ip ? ` depuis ${row.request_ip}` : '';
   return `${name}${via}${from}`;
 }
@@ -155,6 +163,7 @@ function auditRow(row: PendingActionRow, action: string, userId: number | null, 
     ipAddress: ip ?? undefined,
     details: {
       action: row.action_key, level: row.level, kind: row.kind, via: row.via, ...(row.api_key_id ? { apiKeyId: row.api_key_id } : {}),
+      ...(row.personal_token_id ? { personalTokenId: row.personal_token_id } : {}),
       requestIp: row.request_ip, params: displayOf(row), ...extra,
     },
   });
@@ -188,6 +197,7 @@ function liveQuery(p: Principal, hmac: string) {
   return db('pending_actions')
     .where({ requested_by: p.userId, params_hmac: hmac })
     .whereRaw('COALESCE(api_key_id, 0) = ?', [p.apiKeyId ?? 0])
+    .whereRaw('COALESCE(personal_token_id, 0) = ?', [p.personalTokenId ?? 0])
     .whereIn('status', ['pending', 'approved']);
 }
 
@@ -210,7 +220,8 @@ export const MAX_CREATED_PER_HOUR = 60;
 
 /** 429 tooManyPendingActions when the principal is over one of its budgets. */
 async function assertCreationBudget(p: Principal): Promise<void> {
-  const mine = () => db('pending_actions').where({ requested_by: p.userId }).whereRaw('COALESCE(api_key_id, 0) = ?', [p.apiKeyId ?? 0]);
+  const mine = () => db('pending_actions').where({ requested_by: p.userId }).whereRaw('COALESCE(api_key_id, 0) = ?', [p.apiKeyId ?? 0])
+    .whereRaw('COALESCE(personal_token_id, 0) = ?', [p.personalTokenId ?? 0]);
   const live = await mine().where({ status: 'pending' }).where('expires_at', '>', new Date())
     .count<{ n: string }[]>({ n: '*' }).first();
   if (Number(live?.n ?? 0) >= MAX_PENDING_PER_PRINCIPAL) {
@@ -247,7 +258,7 @@ export async function createOrReuse(i: CreateInput): Promise<{ row: PendingActio
     try {
       const [row] = await db('pending_actions').insert({
         tenant_id: i.tenantId, account_id: i.accountId, site_id: i.siteId, action_key: i.action, level: i.level, kind: i.kind,
-        requested_by: i.principal.userId, api_key_id: i.principal.apiKeyId, via: i.principal.via,
+        requested_by: i.principal.userId, api_key_id: i.principal.apiKeyId, personal_token_id: i.principal.personalTokenId ?? null, via: i.principal.via,
         request_ip: i.ip ? i.ip.slice(0, 64) : null, user_agent: i.userAgent ? i.userAgent.slice(0, 300) : null,
         params_hmac: i.hmac, params_display: JSON.stringify(i.paramsDisplay ?? {}), description: i.description.slice(0, 4000),
         status: 'pending', expires_at: new Date(Date.now() + i.ttlMinutes * 60_000),
@@ -269,7 +280,8 @@ export async function createOrReuse(i: CreateInput): Promise<{ row: PendingActio
 export async function consumeMatching(p: Principal, hmac: string, minLevel: 'sensitive' | 'restricted', approvalId?: number | null): Promise<PendingActionRow | null> {
   if (approvalId !== undefined && approvalId !== null) {
     const named = await rowById(Number(approvalId));
-    if (!named || Number(named.requested_by) !== p.userId || Number(named.api_key_id ?? 0) !== Number(p.apiKeyId ?? 0) || named.params_hmac !== hmac) {
+    if (!named || Number(named.requested_by) !== p.userId || Number(named.api_key_id ?? 0) !== Number(p.apiKeyId ?? 0)
+      || Number(named.personal_token_id ?? 0) !== Number(p.personalTokenId ?? 0) || named.params_hmac !== hmac) {
       throw new AppError(409, 'The approval does not match this request (other parameters, other requester or other key)', 'approvalMismatch', { approvalId: Number(approvalId) });
     }
   }
@@ -277,6 +289,7 @@ export async function consumeMatching(p: Principal, hmac: string, minLevel: 'sen
   const rows = await db('pending_actions')
     .where({ requested_by: p.userId, params_hmac: hmac, status: 'approved' })
     .whereRaw('COALESCE(api_key_id, 0) = ?', [p.apiKeyId ?? 0])
+    .whereRaw('COALESCE(personal_token_id, 0) = ?', [p.personalTokenId ?? 0])
     .whereIn('level', levels)
     .where('consume_by', '>', db.fn.now())
     .update({ status: 'consumed', consumed_at: db.fn.now() })
@@ -326,7 +339,7 @@ function stillOpen(row: PendingActionRow): void {
 }
 
 function sessionUser(req: Request): number {
-  if (req.apiKey) throw new AppError(403, 'An access key can never confirm, approve or deny a pending action', 'keyCannotDecide');
+  if (req.apiKey || req.personalToken) throw new AppError(403, 'An access key can never confirm, approve or deny a pending action', 'keyCannotDecide');
   const userId = Number(req.session?.userId);
   if (!Number.isInteger(userId) || userId <= 0) throw new AppError(401, 'Authentication required');
   return userId;
@@ -372,7 +385,7 @@ async function inCircle(userId: number, row: PendingActionRow): Promise<boolean>
   if (u.kind === 'client') {
     return !!row.account_id && !!(await db('account_users').where({ user_id: userId, account_id: row.account_id }).first('user_id'));
   }
-  if (u.role === 'admin') return true;
+  if (u.role === 'admin' && adminBypassAllowed(userId)) return true;
   return !!(await db('user_tenants').where({ user_id: userId, tenant_id: row.tenant_id }).first('user_id'));
 }
 
@@ -534,6 +547,9 @@ async function todoRows(req: Request, userId: number): Promise<PendingActionRow[
 async function toViews(rows: PendingActionRow[], viewerId: number, approvable?: Set<number>): Promise<PendingAction[]> {
   const userIds = [...new Set(rows.flatMap((r) => [r.requested_by, r.decided_by]).filter((x): x is number => !!x))];
   const keyIds = [...new Set(rows.map((r) => r.api_key_id).filter((x): x is number => !!x))];
+  const tokenIds = [...new Set(rows.map((r) => r.personal_token_id).filter((x): x is number => !!x))];
+  const tokens = new Map((tokenIds.length ? await db('personal_tokens').whereIn('id', tokenIds).select('id', 'name') as Array<{ id: number; name: string }> : [])
+    .map((k) => [Number(k.id), { id: Number(k.id), name: k.name }]));
   const users = new Map((userIds.length ? await db('users').whereIn('id', userIds).select('id', 'username', 'display_name') as Array<{ id: number; username: string; display_name: string | null }> : [])
     .map((u) => [Number(u.id), { id: Number(u.id), username: u.username, displayName: u.display_name ?? null }]));
   const keys = new Map((keyIds.length ? await db('api_keys').whereIn('id', keyIds).select('id', 'name') as Array<{ id: number; name: string }> : [])
@@ -548,6 +564,7 @@ async function toViews(rows: PendingActionRow[], viewerId: number, approvable?: 
       id: idOf(r), tenantId: r.tenant_id, accountId: r.account_id ?? null, siteId: r.site_id ?? null, action: r.action_key,
       level: r.level, kind: r.kind, status: r.status, via: r.via,
       requestedBy: users.get(Number(r.requested_by)) ?? null, apiKey: r.api_key_id ? keys.get(Number(r.api_key_id)) ?? { id: Number(r.api_key_id), name: `#${r.api_key_id}` } : null,
+      personalToken: r.personal_token_id ? tokens.get(Number(r.personal_token_id)) ?? { id: Number(r.personal_token_id), name: `#${r.personal_token_id}` } : null,
       requestIp: r.request_ip, userAgent: r.user_agent, params: displayOf(r), description: r.description,
       decidedBy: r.decided_by ? users.get(Number(r.decided_by)) ?? null : null, decidedAt: iso(r.decided_at), decidedVia: r.decided_via ?? null,
       reason: r.reason, executionError: r.execution_error,

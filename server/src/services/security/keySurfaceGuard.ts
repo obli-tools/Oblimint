@@ -354,6 +354,18 @@ class KeySurfaceGuard {
   }
 
   /**
+   * Personal tokens (services/personalTokens): their addresses are their own (never part of the strict
+   * regime's allow-list), so only an EXISTING ban refuses them here — never an intrusion ban. Exempt → false.
+   */
+  async addressBanned(rawIp: string, opts: { relay?: boolean } = {}): Promise<boolean> {
+    const ip = normalizeIp(rawIp);
+    const exempt = await this.exemption(ip, undefined, opts);
+    if (exempt && exempt !== 'connectorRange') return false;
+    const key = banKey(ip);
+    return !!key && await this.isBanned(key);
+  }
+
+  /**
    * Before any credential is looked at (keySurfaceGate). Exempt → passes.
    * Banned → refused. Strict regime, strict mode on and outside the
    * allow-list → banned now (permanent) and refused; log → journaled.
@@ -559,7 +571,7 @@ class KeySurfaceGuard {
 }
 
 function surfacePath(surface: KeySurface): string {
-  return surface === 'mcp' ? '/mcp' : surface === 'key-api' ? '/api/v1' : '/oauth/token';
+  return surface === 'mcp' ? '/mcp' : surface === 'key-api' ? '/api/v1' : surface === 'personal' ? '/api (jetons personnels)' : '/oauth/token';
 }
 
 export const keySurfaceGuard = new KeySurfaceGuard();

@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import { isMasterTenant, type AuditApiKeyRef, type AuditLogRow } from '@oblimint/shared';
 import { db } from '../db';
+import { currentToken } from './personalTokens/context';
 import { clientIp as resolveClientIp } from '../utils/clientIp';
 
 export interface AuditLogEntry {
@@ -88,6 +89,11 @@ export const auditService = {
   /** Never throws — logging must not break the audited request. */
   async log(entry: AuditLogEntry): Promise<void> {
     try {
+      // Under a personal token (services/personalTokens), every entry of its user says so.
+      const tok = currentToken();
+      if (tok && entry.userId === tok.userId && !(entry.details as { personalToken?: unknown } | undefined)?.personalToken) {
+        entry = { ...entry, details: { ...(entry.details ?? {}), personalToken: { id: tok.id, name: tok.name }, via: `jeton personnel « ${tok.name} »` } };
+      }
       await db('audit_logs').insert({
         tenant_id: entry.tenantId,
         user_id: entry.userId ?? null,

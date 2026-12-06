@@ -112,7 +112,7 @@ export interface KeySecurityStatus {
 export type KeyIpCoverage = 'allowList' | 'trusted' | 'connectorRange' | 'adminSession' | 'neverBanned';
 
 /** Surfaces watched by the guard (/mcp, /api/v1, /oauth/token). */
-export type KeySurface = 'mcp' | 'key-api' | 'oauth-token';
+export type KeySurface = 'mcp' | 'key-api' | 'oauth-token' | 'personal';
 
 /** PUT /api/system/key-security (autoStrictAt is the guard's own). */
 export type KeySecuritySettingsUpdate = Partial<Omit<KeySecuritySettings, 'autoStrictAt'>>;

@@ -66,7 +66,7 @@ function nextStep(r: PendingActionRow): string {
   }
 }
 
-function view(r: PendingActionRow): KeyPendingAction {
+export function pendingView(r: PendingActionRow): KeyPendingAction {
   let params: Record<string, unknown> = {};
   if (typeof r.params_display === 'string') { try { params = JSON.parse(r.params_display) as Record<string, unknown>; } catch { params = {}; } }
   else if (r.params_display && typeof r.params_display === 'object') params = r.params_display as Record<string, unknown>;
@@ -102,20 +102,20 @@ export function statusOf(raw: unknown): PendingActionStatus | null {
 
 export const keyPending = {
   async get(ctx: ApiKeyContext, id: number): Promise<KeyPendingAction> {
-    return view(await own(ctx, id));
+    return pendingView(await own(ctx, id));
   },
 
   async list(ctx: ApiKeyContext, status: PendingActionStatus | null): Promise<KeyPendingAction[]> {
-    return (await pendingActionsService.listForKey(ctx.id, status)).map(view);
+    return (await pendingActionsService.listForKey(ctx.id, status)).map(pendingView);
   },
 
   /** Waits (≤ 60 s, one of the key's wait slots) until the request leaves 'pending', then as get(). */
   async wait(ctx: ApiKeyContext, req: Request | null, id: number, timeoutMs: number): Promise<KeyPendingAction & { timedOut: boolean }> {
     const row = await own(ctx, id);
     const ms = Math.min(PENDING_WAIT_MAX_MS, Math.max(0, Math.trunc(timeoutMs) || 0));
-    if (!ms || row.status !== 'pending') return { ...view(row), timedOut: false };
+    if (!ms || row.status !== 'pending') return { ...pendingView(row), timedOut: false };
     const after = await withWaitSlot(ctx, req, null, (signal) => waitFor(Number(row.id), ms, signal));
-    const v = view(after ?? row);
+    const v = pendingView(after ?? row);
     return { ...v, timedOut: v.status === 'pending' };
   },
 
@@ -125,6 +125,6 @@ export const keyPending = {
     const done = await pendingActionsService.cancel(
       { userId: ctx.creatorId, apiKeyId: ctx.id, apiKeyName: ctx.name, via: ctx.kind === 'connector' ? 'connector' : 'key' }, id, clientIp(req) || null,
     );
-    return view(done);
+    return pendingView(done);
   },
 };

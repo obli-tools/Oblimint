@@ -98,6 +98,7 @@
       "keyCannotDecide": "Une clé d'accès ne peut jamais confirmer, approuver ni refuser une demande.",
       "expired": "Cette demande a expiré.",
       "notPending": "Cette demande a déjà été tranchée."
-    }
+    },
+    "viaPersonalToken": "{{who}}, via le jeton personnel « {{key}} »"
   }
 }

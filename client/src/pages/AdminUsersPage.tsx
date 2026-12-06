@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import {
-  Plus, Pencil, Trash2, Key, Building2, Shield, ShieldAlert, ShieldOff, User as UserIcon, UserX, ChevronRight, Loader2,
+  Plus, Pencil, Trash2, Key, Building2, Shield, ShieldAlert, ShieldOff, User as UserIcon, UserX, ChevronRight, Loader2, Bot,
 } from 'lucide-react';
 import type { PermissionSet, User } from '@oblimint/shared';
 import { usersApi } from '@/api/users.api';
@@ -22,6 +22,7 @@ import { useConfirm } from '@/components/common/ConfirmDialog';
 import { PermissionSetsTab } from '@/components/PermissionSetsTab';
 import { RestrictionsTab } from '@/components/restrictions/RestrictionsTab';
 import { useOpenClientAccount } from '@/components/hosting/useOpenClientAccount';
+import { UserPersonalTokensModal } from '@/components/profile/PersonalTokensSection';
 
 type Tab = 'users' | 'permissionSets' | 'restrictions';
 type UserFormMode = 'create' | 'edit' | 'password' | null;
@@ -81,6 +82,8 @@ export function AdminUsersPage() {
   const [tenantDraft, setTenantDraft] = useState<TenantDraft>({});
   const [tenantPanelLoading, setTenantPanelLoading] = useState(false);
   const [tenantSaving, setTenantSaving] = useState(false);
+  // Platform admin: a user's personal tokens (see / revoke).
+  const [tokensUser, setTokensUser] = useState<User | null>(null);
 
   const load = async () => {
     try {
@@ -321,6 +324,7 @@ export function AdminUsersPage() {
       { key: 'password', icon: <Key size={16} />, label: t('users.actions.password') || 'Change password', onClick: () => startPasswordUser(user), hidden: !canManage },
       { key: 'tenants', icon: <Building2 size={16} />, label: t('users.actions.tenants') || 'Manage workspace access', onClick: () => openTenantPanel(user), hidden: !canTenants },
       { key: 'active', icon: user.isActive ? <UserX size={16} /> : <UserIcon size={16} />, label: user.isActive ? (t('common.disable') || 'Disable') : (t('common.enable') || 'Enable'), onClick: () => handleToggleActive(user), hidden: !canManage },
+      { key: 'tokens', icon: <Bot size={16} />, label: t('personalTokens.adminMenu') || 'Personal tokens', onClick: () => setTokensUser(user), hidden: !isPlatformAdmin },
       { key: 'mfa', icon: <ShieldOff size={16} />, label: t('users.resetMfa') || 'Reset 2FA', onClick: () => handleResetMfa(user), hidden: !showMfa, danger: true, separator: true },
       { key: 'delete', icon: <Trash2 size={16} />, label: t('common.delete') || 'Delete', onClick: () => handleDeleteUser(user), hidden: !canManage, danger: true, separator: !showMfa },
     ];
@@ -659,6 +663,7 @@ export function AdminUsersPage() {
           })
         ))}
       </Drawer>
+      {tokensUser && <UserPersonalTokensModal userId={tokensUser.id} username={tokensUser.username} onClose={() => setTokensUser(null)} />}
     </>
   );
 }

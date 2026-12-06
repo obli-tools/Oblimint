@@ -306,7 +306,7 @@ export interface RestrictionsFloorUpdate {
 
 export type PendingActionStatus = 'pending' | 'approved' | 'denied' | 'cancelled' | 'expired' | 'consumed';
 export type PendingActionKind = 'confirm' | 'approve';
-export type PendingActionVia = 'panel' | 'key' | 'connector';
+export type PendingActionVia = 'panel' | 'key' | 'connector' | 'personal';
 export type PendingActionDecidedVia = 'totp' | 'second_person';
 
 export const PENDING_ACTION_STATUSES: readonly PendingActionStatus[] = ['pending', 'approved', 'denied', 'cancelled', 'expired', 'consumed'];
@@ -351,6 +351,8 @@ export interface PendingAction {
   via: PendingActionVia;
   requestedBy: PendingActionUserRef | null;
   apiKey: { id: number; name: string } | null;
+  /** Personal token (via 'personal') the request came through. */
+  personalToken?: { id: number; name: string } | null;
   requestIp: string | null;
   userAgent: string | null;
   /** Parameters shown to the decider (secret-named fields masked; secrets never stored). */

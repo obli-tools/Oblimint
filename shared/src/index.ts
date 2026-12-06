@@ -55,3 +55,5 @@ export * from './appInstall';
 export * from './htaccessAccess';
 // .env example of an application source (.env.example …)
 export * from './appEnv';
+// Personal access tokens (obp_…): a user's whole panel API + generic MCP toolset
+export * from './personalTokens';

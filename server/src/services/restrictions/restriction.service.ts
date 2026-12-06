@@ -180,16 +180,21 @@ export const restrictionService = {
 
   /** Effective level of `def` on `target` for this request (panel session or access key). */
   async levelFor(req: Request, def: RestrictableActionDef, target: RestrictionTarget): Promise<RestrictionLevel> {
-    const viaKeys = !!req.apiKey;
+    // A personal token (an agent with the whole panel API): the strictest of the panel and the key surfaces.
+    const surfaces = req.personalToken && !req.apiKey ? [false, true] : [!!req.apiKey];
     const floor = await this.floor();
+    let level: RestrictionLevel = 'none';
     if (def.platform) {
-      return computeLevel({ def, target, viaKeys, targetMap: await this.getMap(MASTER_TENANT_ID), floor });
+      const targetMap = await this.getMap(MASTER_TENANT_ID);
+      for (const viaKeys of surfaces) level = maxRestrictionLevel(level, computeLevel({ def, target, viaKeys, targetMap, floor }));
+      return level;
     }
     const targetMap = await this.getMap(target.tenantId);
     const requestTenant = Number(req.tenantId);
     const requestMap = Number.isInteger(requestTenant) && requestTenant > 0 && requestTenant !== target.tenantId
       ? await this.getMap(requestTenant) : null;
-    return computeLevel({ def, target, viaKeys, targetMap, requestMap, floor });
+    for (const viaKeys of surfaces) level = maxRestrictionLevel(level, computeLevel({ def, target, viaKeys, targetMap, requestMap, floor }));
+    return level;
   },
 
   /**

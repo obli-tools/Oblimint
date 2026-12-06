@@ -18,6 +18,7 @@ import { SUPPORTED_LANGUAGES, setLanguage } from '@/i18n';
 import { identityApi } from '@/api/identity.api';
 import { EmailAddressSection } from '@/components/profile/EmailAddressSection';
 import { RecoveryCodesModal } from '@/components/profile/RecoveryCodesModal';
+import { PersonalTokensSection } from '@/components/profile/PersonalTokensSection';
 
 // A cancelled 2FA / password prompt, or a failure the api client already
 // reported, needs no extra toast.
@@ -164,6 +165,8 @@ export function ProfilePage() {
             </a>
           )}
         </div>
+        {/* Personal tokens: local to this panel, also for SSO accounts. */}
+        <div className="mt-6"><PersonalTokensSection /></div>
       </div>
     );
   }
@@ -424,6 +427,7 @@ export function ProfilePage() {
           )}
         </div>
       </div>
+      <div className="mt-8"><PersonalTokensSection /></div>
       {shownCodes && <RecoveryCodesModal codes={shownCodes} onClose={() => setShownCodes(null)} />}
     </PageContainer>
   );

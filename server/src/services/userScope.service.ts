@@ -2,7 +2,8 @@ import type { Request } from 'express';
 import { db } from '../db';
 import { AppError } from '../middleware/errorHandler';
 import { staffEquivalentOf } from './hosting/access';
-import { CLIENT_MEMBERSHIP_ROLE, membershipRoleRefusal } from './permission.service';
+import { CLIENT_MEMBERSHIP_ROLE, membershipRoleRefusal, permissionService } from './permission.service';
+import { clampFor } from './personalTokens/context';
 
 // ── Scope of `users.manage` (P1, docs/mobile/device-bound-2fa.md §6.0) ─────
 //
@@ -71,6 +72,16 @@ async function membershipRole(userId: number, tenantId: number): Promise<string 
  * `tenantId` is `targetRole`? Returns the refusal text, or null when allowed.
  */
 async function refusalFor(actor: ScopeActor, tenantId: number, targetRole: string, extraTargetCaps: Iterable<string> = []): Promise<string | null> {
+  // A personal token narrowing the caller's capabilities: compare with what the token keeps (never 'every capability').
+  if (clampFor(actor.userId)?.caps) {
+    if (targetRole === 'admin') return "Only an administrator of each of this user's tenants can manage a tenant administrator";
+    const held = new Set(await permissionService.listUserTenantCapabilities(actor.userId, tenantId));
+    if (!held.has('users.manage')) return 'This user also belongs to a tenant where you cannot manage users';
+    const targetCaps = await capsOfRole(targetRole);
+    if (targetCaps?.all) return 'This user has permissions you do not hold';
+    for (const cap of [...(targetCaps?.set ?? []), ...extraTargetCaps]) if (!held.has(cap)) return 'This user has permissions you do not hold';
+    return null;
+  }
   const callerRole = await membershipRole(actor.userId, tenantId);
   if (callerRole === 'admin') return null; // tenant admin: every capability there
   if (targetRole === 'admin') {

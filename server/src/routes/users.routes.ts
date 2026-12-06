@@ -6,6 +6,7 @@ import { AppError } from '../middleware/errorHandler';
 import { hashPassword } from '../utils/crypto';
 import { userService } from '../services/user.service';
 import { userScope, actorFromReq, resetSecondFactors } from '../services/userScope.service';
+import { personalTokensService } from '../services/personalTokens/personalTokens.service';
 import { createUserAccount, updateUserAccount, deleteUserAccount, usernameTaken } from '../services/userAdmin.service';
 import { auditService } from '../services/audit.service';
 import { gateTenant } from '../services/restrictions/targets';
@@ -108,6 +109,22 @@ router.delete('/:id', async (req, res, next) => {
     await gateTenant(req, 'user.delete', { userId: idParam(req), username: target.username });
     await deleteUserAccount(actorFromReq(req), idParam(req), req);
     res.json({ success: true, message: 'User deleted' });
+  } catch (err) { next(err); }
+});
+
+// Personal tokens of a user (services/personalTokens): a platform administrator sees and revokes them.
+// Never reachable with a token (denyRules.ts).
+router.get('/:id/personal-tokens', async (req, res, next) => {
+  try {
+    if (!isPlatformAdmin(req) || req.personalToken) throw new AppError(403, 'Admin only');
+    res.json({ success: true, data: await personalTokensService.listForUser(idParam(req)) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/:id/personal-tokens/:tokenId', async (req, res, next) => {
+  try {
+    if (!isPlatformAdmin(req) || req.personalToken) throw new AppError(403, 'Admin only');
+    res.json({ success: true, data: await personalTokensService.revoke(req, req.session.userId!, idParam(req), Number(req.params.tokenId), true) });
   } catch (err) { next(err); }
 });
 
