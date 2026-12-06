@@ -12,7 +12,8 @@ import { spoolHashed } from '../services/restrictions/content';
 /** A database instance as a restriction target (its account). */
 const instanceTarget = (row: DbInstanceRow) => ({ tenantId: Number(row.tenant_id), accountId: Number(row.account_id), siteId: null });
 import { parseBody } from '../services/docker/parseBody';
-import { idParam, loadSite, resolveActor } from '../services/hosting/access';
+import { idParam, loadAccount, loadSite, resolveActor } from '../services/hosting/access';
+import { filesService } from '../services/files/files.service';
 
 // /api/databases — OWNED BY MODULE `databases` (docs/P2-PLAN.md §6.3).
 //   GET    /catalog                               ?accountId= → DbCatalog                                (read)
@@ -27,6 +28,11 @@ import { idParam, loadSite, resolveActor } from '../services/hosting/access';
 //   DELETE /instances/:id/databases/:dbId         { confirm: name } → { deleted: true }                   (databases.manage)
 //   GET    /instances/:id/databases/:dbId/dump    → application/gzip stream (attachment)                  (databases.manage; heavyOpLimiter)
 //   POST   /instances/:id/databases/:dbId/restore raw body (application/sql | application/gzip) → { restored: true } (databases.manage)
+//   POST   /instances/:id/databases/:dbId/restore-file { path } → { restored: true }: runs a dump (.sql or .sql.gz)
+//                                                 already in the files of the instance's account (virtual path /staging/<site>/… or
+//                                                 /data/<site>/…, as in /accounts/:id/files; e.g. dropped over SFTP) (databases.manage +
+//                                                 files.manage of that account; gate db.import, the content enters the approval). Delete the
+//                                                 file afterwards (POST /accounts/:id/files/delete).
 //   POST   /instances/:id/users                   DbUserCreate → DbPasswordResult (201)                   (databases.manage)
 //   PUT    /instances/:id/users/:userId           DbUserUpdate → DbUser                                   (databases.manage)
 //   POST   /instances/:id/users/:userId/password  { password?: string } → DbPasswordResult                (databases.manage)
@@ -353,6 +359,49 @@ router.post('/instances/:id/databases/:dbId/restore', heavyOpLimiter, async (req
     if (!req.readableEnded) req.resume();
     next(err);
   }
+});
+
+const restoreFileSchema = z.object({ path: z.string().trim().min(1).max(4096) }).strict();
+
+/**
+ * Restore from a file of the account (JSON body: a client that cannot send a raw
+ * body — the personal tokens' MCP api_request). Same gate as /restore: none →
+ * streamed; sensitive → the user's own code; restricted → the content (sha256 +
+ * size) enters the approval and the import runs from that copy.
+ */
+router.post('/instances/:id/databases/:dbId/restore-file', heavyOpLimiter, async (req, res, next) => {
+  try {
+    const actor = await resolveActor(req);
+    const row = await loadInstance(actor, idParam(req), 'databases.manage');
+    const target = await loadDatabaseRow(row, idParam(req, 'dbId'));
+    const { path } = parseBody(restoreFileSchema, req.body);
+    // The file must be in the instance's own account, with the right to read its files.
+    const account = await loadAccount(actor, Number(row.account_id), 'files.manage');
+    const params = { database: target.name, databaseId: target.id, instanceId: row.id, from: 'account file', path };
+    const level = await actionLevel(req, 'db.import', instanceTarget(row));
+    if (level === 'sensitive') await gateAction(req, { action: 'db.import', target: instanceTarget(row), params });
+    const { stream } = await filesService.open(account, path);
+    if (stream.status !== 200) {
+      stream.body.destroy();
+      throw new AppError(404, 'File not found', 'notFound');
+    }
+    const source = { stream: stream.body, contentType: 'application/octet-stream' };
+    try {
+      if (level !== 'restricted') {
+        res.json({ success: true, data: await databaseService.restore(req, actor, row.id, target.id, source) });
+        return;
+      }
+      const copy = await spoolHashed(stream.body, `user:${actor.userId}`);
+      try {
+        await gateAction(req, { action: 'db.import', target: instanceTarget(row), params: { ...params, size: copy.size, contentSha256: copy.sha256 } });
+        res.json({ success: true, data: await databaseService.restore(req, actor, row.id, target.id, { stream: copy.open(), contentType: source.contentType }) });
+      } finally {
+        await copy.cleanup();
+      }
+    } finally {
+      stream.body.destroy();
+    }
+  } catch (err) { next(err); }
 });
 
 router.post('/instances/:id/users', async (req, res, next) => {

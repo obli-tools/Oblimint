@@ -512,6 +512,45 @@ test('databases module on PostgreSQL (PGlite)', { timeout: 300_000 }, async (t: 
   assert.equal(lastRestore().stdin, sqlBody);
   res = await restore(Buffer.from(sqlBody), 'text/plain');
   assert.equal(res.status, 415);
+
+  // restore-file: a dump already in the account's files (JSON body), files.manage of that account needed too
+  {
+    const { setFilesDeps } = await import('../files/files.service');
+    const { Readable } = await import('stream');
+    const opened: string[] = [];
+    setFilesDeps({
+      hostd: {
+        openContent: async (_t: unknown, rel: string) => {
+          opened.push(rel);
+          const found = rel.endsWith('dump.sql');
+          return { status: found ? 200 : 404, headers: {}, body: Readable.from(found ? [Buffer.from(sqlBody)] : []) };
+        },
+      } as never,
+    });
+    try {
+      const restoreFile = (path: unknown) => fetch(`${base}/databases/instances/${m1}/databases/${shopId}/restore-file`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-user': String(clientManage), 'x-tenant': String(tA) }, body: JSON.stringify({ path }),
+      });
+      res = await restoreFile('/data/site/__sql/dump.sql');
+      assert.equal(res.status, 403, 'databases.manage alone does not read the files');
+      assert.equal(opened.length, 0);
+      await db('account_users').where({ user_id: clientManage, account_id: acct.id }).update({ capabilities: JSON.stringify(['databases.manage', 'files.manage']) });
+      execCalls.length = 0;
+      res = await restoreFile('/data/site/__sql/dump.sql');
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.deepEqual((await res.json() as { data: unknown }).data, { restored: true });
+      assert.equal(lastRestore().stdin, sqlBody);
+      assert.ok(lastRestore().cmd.includes(`--user=oblimint_o${shopId}`));
+      res = await restoreFile('/data/site/__sql/missing.sql');
+      assert.equal(res.status, 404);
+      res = await restoreFile('');
+      assert.equal(res.status, 400);
+    } finally {
+      setFilesDeps(null);
+      await db('account_users').where({ user_id: clientManage, account_id: acct.id }).update({ capabilities: JSON.stringify(['databases.manage']) });
+    }
+  }
+
   restoreExit = 1;
   res = await restore(Buffer.from(sqlBody), 'application/sql');
   assert.equal(res.status, 502);
