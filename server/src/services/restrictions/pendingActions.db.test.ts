@@ -284,6 +284,39 @@ test('sensitive actions: gate, pending actions, approvers, matrix routes', { tim
     assert.deepEqual(both.map((x) => x.status).sort(), [200, 428]);
   });
 
+  await t.test('several requests decided with ONE code (decide-many), the undecidable ones skipped', async () => {
+    await setMap(A, { 'db.drop': 'sensitive' });
+    const ids: number[] = [];
+    for (const name of ['batch1', 'batch2', 'batch3']) {
+      const r = await gate(asKey1, 'db.drop', { name });
+      assert.equal(r.status, 428);
+      ids.push(r.body.details.pendingActionId as number);
+    }
+    let r = await call('POST', '/pending-actions/decide-many', asKey1, { ids });
+    assert.equal(r.status, 403, 'a key never decides, even in a batch');
+    r = await call('POST', '/pending-actions/decide-many', asC1, { ids: [] });
+    assert.equal(r.status, 400);
+    r = await call('POST', '/pending-actions/decide-many', asC2, { ids });
+    assert.equal(r.status, 409, 'nothing of another user: no code asked');
+    assert.equal(r.body.code, 'nothingToDecide');
+    r = await call('POST', '/pending-actions/decide-many', asC1, { ids: [...ids, 999999] });
+    assert.equal(r.status, 401, 'the code is asked once');
+    assert.equal(r.body.twoFactorRequired, true);
+    for (const id of ids) assert.equal((await row(id)).status, 'pending', 'nothing decided without the code');
+    r = await call('POST', '/pending-actions/decide-many', asC1, { ids: [...ids, 999999], twoFactorCode: await codeOf(C1) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.data.decided.map((d: { id: number }) => d.id).sort((x: number, y: number) => x - y), [...ids].sort((x, y) => x - y));
+    assert.deepEqual(r.body.data.skipped, [{ id: 999999, code: 'notFound' }]);
+    for (const id of ids) assert.equal((await row(id)).status, 'approved');
+    const audits = await db('audit_logs').where({ action: 'pending_action.confirmed' }).whereIn('resource_path', ids.map(String)).count<{ n: string }[]>({ n: '*' }).first();
+    assert.equal(Number(audits?.n), 3, 'one audit per request');
+    // Each agent call now runs once.
+    for (const name of ['batch1', 'batch2', 'batch3']) assert.equal((await gate(asKey1, 'db.drop', { name })).status, 200);
+    // Already decided: nothing left, no code asked.
+    r = await call('POST', '/pending-actions/decide-many', asC1, { ids });
+    assert.equal(r.status, 409);
+  });
+
   await t.test('owner without a second factor: 403 twoFactorNotEnrolled at once, no request', async () => {
     const before = Number((await db('pending_actions').count<{ n: string }[]>({ n: '*' }).first())?.n);
     const r = await gate({ key: K5 }, 'db.drop', { name: 'x' });

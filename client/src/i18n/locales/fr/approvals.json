@@ -99,6 +99,18 @@
       "expired": "Cette demande a expiré.",
       "notPending": "Cette demande a déjà été tranchée."
     },
-    "viaPersonalToken": "{{who}}, via le jeton personnel « {{key}} »"
+    "viaPersonalToken": "{{who}}, via le jeton personnel « {{key}} »",
+    "batch": {
+      "title": "Valider {{count}} demande(s) ?",
+      "approvalsIncluded": "Dont {{count}} approbation(s) de demandes d'autres personnes.",
+      "codeHint": "Un seul code 2FA les valide toutes.",
+      "confirm": "Valider",
+      "done": "{{count}} demande(s) validée(s) : l'agent peut maintenant les exécuter.",
+      "partial": "{{count}} validée(s), {{skipped}} laissée(s) en l'état (expirées ou plus à vous de décider).",
+      "select": "Sélectionner la demande n°{{id}}",
+      "selectAll": "Tout sélectionner",
+      "validateSelected": "Valider la sélection ({{count}})",
+      "validateAll": "Tout valider ({{count}})"
+    }
   }
 }

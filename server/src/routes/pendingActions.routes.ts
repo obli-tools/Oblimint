@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { PendingActionTab } from '@oblimint/shared';
+import { PENDING_ACTION_BATCH_MAX } from '@oblimint/shared';
 import { AppError } from '../middleware/errorHandler';
 import { stepUpLimiter } from '../middleware/rateLimiter';
 import { pendingActionsService } from '../services/restrictions/pendingActions.service';
@@ -17,6 +18,8 @@ import { clientIp } from '../utils/clientIp';
 //   POST /:id/approve  { reason? } another eligible person, with his code ('restricted')
 //   POST /:id/deny     { reason? }
 //   POST /:id/cancel               the requester
+//   POST /decide-many  { ids, reason? }  several confirmations / approvals with ONE code (PendingActionBatchResult;
+//                                  undecidable ones skipped with their code; 409 nothingToDecide when none is left)
 
 const router = Router();
 
@@ -64,6 +67,17 @@ router.get('/:id', async (req, res, next) => {
 router.post('/:id/confirm', stepUpLimiter, async (req, res, next) => {
   try {
     res.json({ success: true, data: await pendingActionsService.confirm(req, idParam(req.params.id)) });
+  } catch (err) { next(err); }
+});
+
+router.post('/decide-many', stepUpLimiter, async (req, res, next) => {
+  try {
+    const raw = (req.body as { ids?: unknown } | undefined)?.ids;
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > PENDING_ACTION_BATCH_MAX) {
+      throw new AppError(400, `ids must be a list of 1 to ${PENDING_ACTION_BATCH_MAX} request ids`, 'validation');
+    }
+    const ids = raw.map((v) => idParam(String(v)));
+    res.json({ success: true, data: await pendingActionsService.decideMany(req, ids, reasonOf(req.body)) });
   } catch (err) { next(err); }
 });
 

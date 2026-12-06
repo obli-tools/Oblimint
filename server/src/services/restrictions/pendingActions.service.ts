@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import type { Request } from 'express';
 import type {
+  PendingActionBatchResult,
   NotificationEvent, PendingAction, PendingActionKind, PendingActionList, PendingActionStatus, PendingActionTab, PendingActionVia,
 } from '@oblimint/shared';
 import {
@@ -389,6 +390,45 @@ async function inCircle(userId: number, row: PendingActionRow): Promise<boolean>
   return !!(await db('user_tenants').where({ user_id: userId, tenant_id: row.tenant_id }).first('user_id'));
 }
 
+function assertConfirmable(row: PendingActionRow, userId: number): void {
+  if (row.kind !== 'confirm') throw new AppError(409, 'This request needs the approval of another person, not a confirmation', 'notConfirmable');
+  if (Number(row.requested_by) !== userId) throw new AppError(403, 'Only the requester can confirm this action', 'notRequester');
+}
+
+async function assertApprovable(row: PendingActionRow, userId: number): Promise<void> {
+  if (row.kind !== 'approve') throw new AppError(409, 'This request is confirmed by its requester with his code', 'notApprovable');
+  if (Number(row.requested_by) === userId) throw new AppError(403, 'You cannot approve your own request', 'selfApproval');
+  stillOpen(row);
+  if (!(await canApprove(userId, row))) throw new AppError(403, 'You may not approve this action', 'notEligibleApprover');
+}
+
+/** The requester's code was checked: the request is approved, to run within the consume window. */
+async function markConfirmed(req: Request, row: PendingActionRow, userId: number, via: string, batch = false): Promise<PendingActionRow> {
+  const [done] = await db('pending_actions').where({ id: row.id, status: 'pending' }).where('expires_at', '>', db.fn.now())
+    .update({
+      status: 'approved', decided_by: userId, decided_at: db.fn.now(), decided_via: 'totp',
+      consume_by: new Date(Date.now() + PENDING_ACTION_CONSUME_MINUTES * 60_000),
+    }).returning('*') as PendingActionRow[];
+  if (!done) throw lostRace(await rowById(idOf(row)));
+  changed(done);
+  await auditRow(done, 'pending_action.confirmed', userId, { factor: via, ...(batch ? { batch: true } : {}) }, clientIp(req));
+  return done;
+}
+
+/** The approver's code was checked: the request is approved, the requester told. */
+async function markApproved(req: Request, row: PendingActionRow, userId: number, via: string, reason?: string | null, batch = false): Promise<PendingActionRow> {
+  const [done] = await db('pending_actions').where({ id: row.id, status: 'pending' }).where('expires_at', '>', db.fn.now())
+    .update({
+      status: 'approved', decided_by: userId, decided_at: db.fn.now(), decided_via: 'second_person', reason: reason ? String(reason).slice(0, 500) : null,
+      consume_by: new Date(Date.now() + PENDING_ACTION_CONSUME_MINUTES * 60_000),
+    }).returning('*') as PendingActionRow[];
+  if (!done) throw lostRace(await rowById(idOf(row)));
+  changed(done);
+  await auditRow(done, 'pending_action.approved', userId, { factor: via, reason: done.reason, ...(batch ? { batch: true } : {}) }, clientIp(req));
+  await notifyRow('action.approved', done, await requesterRecipient(done));
+  return done;
+}
+
 function godView(req: Request): boolean {
   return req.session?.role === 'admin' && isMasterTenant(Number(req.tenantId));
 }
@@ -425,40 +465,55 @@ export const pendingActionsService = {
   async confirm(req: Request, id: number): Promise<PendingAction> {
     const userId = sessionUser(req);
     const row = await loadVisible(req, id);
-    if (row.kind !== 'confirm') throw new AppError(409, 'This request needs the approval of another person, not a confirmation', 'notConfirmable');
-    if (Number(row.requested_by) !== userId) throw new AppError(403, 'Only the requester can confirm this action', 'notRequester');
+    assertConfirmable(row, userId);
     stillOpen(row);
     const via = await requireStepUp(req, 'pending_action.confirm');
-    const [done] = await db('pending_actions').where({ id: row.id, status: 'pending' }).where('expires_at', '>', db.fn.now())
-      .update({
-        status: 'approved', decided_by: userId, decided_at: db.fn.now(), decided_via: 'totp',
-        consume_by: new Date(Date.now() + PENDING_ACTION_CONSUME_MINUTES * 60_000),
-      }).returning('*') as PendingActionRow[];
-    if (!done) throw lostRace(await rowById(idOf(row)));
-    changed(done);
-    await auditRow(done, 'pending_action.confirmed', userId, { factor: via }, clientIp(req));
+    const done = await markConfirmed(req, row, userId, via);
     return (await toViews([done], userId))[0];
   },
 
   async approve(req: Request, id: number, reason?: string | null): Promise<PendingAction> {
     const userId = sessionUser(req);
     const row = await loadForDecision(req, id);
-    if (row.kind !== 'approve') throw new AppError(409, 'This request is confirmed by its requester with his code', 'notApprovable');
-    if (Number(row.requested_by) === userId) throw new AppError(403, 'You cannot approve your own request', 'selfApproval');
-    stillOpen(row);
-    if (!(await canApprove(userId, row))) throw new AppError(403, 'You may not approve this action', 'notEligibleApprover');
+    await assertApprovable(row, userId);
     // Owner decision 5: the approver types his own code.
     const via = await requireStepUp(req, 'pending_action.approve');
-    const [done] = await db('pending_actions').where({ id: row.id, status: 'pending' }).where('expires_at', '>', db.fn.now())
-      .update({
-        status: 'approved', decided_by: userId, decided_at: db.fn.now(), decided_via: 'second_person', reason: reason ? String(reason).slice(0, 500) : null,
-        consume_by: new Date(Date.now() + PENDING_ACTION_CONSUME_MINUTES * 60_000),
-      }).returning('*') as PendingActionRow[];
-    if (!done) throw lostRace(await rowById(idOf(row)));
-    changed(done);
-    await auditRow(done, 'pending_action.approved', userId, { factor: via, reason: done.reason }, clientIp(req));
-    await notifyRow('action.approved', done, await requesterRecipient(done));
+    const done = await markApproved(req, row, userId, via, reason);
     return (await toViews([done], userId))[0];
+  },
+
+  /**
+   * Several decisions with ONE fresh code (« Validate the selection » / « Validate all »): each request is a
+   * confirmation of the viewer's own request or an approval he may give, checked exactly as one by one;
+   * the code is asked once, after the checks, and only when at least one request can be decided. A request
+   * that cannot be decided (gone, expired, not his, raced) is skipped with its error code, never fatal.
+   */
+  async decideMany(req: Request, ids: readonly number[], reason?: string | null): Promise<PendingActionBatchResult> {
+    const userId = sessionUser(req);
+    const skipped: PendingActionBatchResult['skipped'] = [];
+    const ready: PendingActionRow[] = [];
+    for (const id of [...new Set(ids)]) {
+      try {
+        const row = await loadForDecision(req, id);
+        if (row.kind === 'confirm') assertConfirmable(row, userId);
+        else await assertApprovable(row, userId);
+        stillOpen(row);
+        ready.push(row);
+      } catch (err) {
+        skipped.push({ id, code: err instanceof AppError ? (err.code ?? 'error') : 'error' });
+      }
+    }
+    if (ready.length === 0) throw new AppError(409, 'None of these requests can be decided by you now', 'nothingToDecide', { skipped });
+    const via = await requireStepUp(req, 'pending_action.decide_many');
+    const decided: PendingActionRow[] = [];
+    for (const row of ready) {
+      try {
+        decided.push(row.kind === 'confirm' ? await markConfirmed(req, row, userId, via, true) : await markApproved(req, row, userId, via, reason, true));
+      } catch (err) {
+        skipped.push({ id: idOf(row), code: err instanceof AppError ? (err.code ?? 'error') : 'error' });
+      }
+    }
+    return { decided: await toViews(decided, userId), skipped };
   },
 
   async deny(req: Request, id: number, reason?: string | null): Promise<PendingAction> {

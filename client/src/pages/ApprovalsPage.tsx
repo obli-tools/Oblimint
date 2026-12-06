@@ -3,8 +3,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import { clsx } from 'clsx';
-import { Check, Clock, History, Inbox, KeyRound, RefreshCw, ShieldCheck, Send, X } from 'lucide-react';
+import { Check, CheckCheck, Clock, History, Inbox, KeyRound, RefreshCw, ShieldCheck, Send, X } from 'lucide-react';
 import type { PendingAction, PendingActionTab } from '@oblimint/shared';
+import { PENDING_ACTION_BATCH_MAX } from '@oblimint/shared';
 import { pendingActionsApi } from '@/api/pendingActions.api';
 import { apiErrorMessage, isStepUpHandled } from '@/api/client';
 import { usePendingActionsStore } from '@/store/pendingActionsStore';
@@ -134,6 +135,9 @@ export function ApprovalsPage() {
   const [focusMissing, setFocusMissing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
+  // Several decisions with one code (« To handle » tab): ticked requests.
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
   useTick(true);
 
   const load = useCallback(async (spinner = true) => {
@@ -219,6 +223,48 @@ export function ApprovalsPage() {
     await run(a, () => pendingActionsApi.cancel(a.id), t('approvals.cancelledToast') || 'Request cancelled.');
   };
 
+  /** Requests this viewer can decide with his code now (confirm his own, approve another's). */
+  const decidable = (a: PendingAction) => shownStatus(a) === 'pending' && (a.can.confirm || a.can.approve);
+  const decidableItems = tab === 'todo' ? items.filter(decidable) : [];
+  // A request that left the list (decided, expired, refreshed) leaves the selection.
+  const liveSelected = decidableItems.filter((a) => selected.has(a.id)).map((a) => a.id);
+  const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allTicked = decidableItems.length > 0 && liveSelected.length === decidableItems.length;
+
+  const decideMany = async (ids: number[]) => {
+    if (ids.length === 0) return;
+    const chosen = items.filter((a) => ids.includes(a.id));
+    const approvals = chosen.filter((a) => a.can.approve).length;
+    if (!(await confirm({
+      title: t('approvals.batch.title', { count: ids.length, defaultValue: 'Validate {{count}} request(s)?' }),
+      message: (
+        <div className="space-y-2">
+          <ul className="max-h-60 overflow-auto space-y-1 text-left text-[12px]">
+            {chosen.map((a) => <li key={a.id} className="break-words"><span className="font-mono text-text-muted">#{a.id}</span> {a.description}</li>)}
+          </ul>
+          {approvals > 0 && (
+            <p className="text-[11px] text-text-muted">{t('approvals.batch.approvalsIncluded', { count: approvals, defaultValue: 'Including {{count}} approval(s) of other people\'s requests.' })}</p>
+          )}
+          <p className="text-[11px] text-text-muted">{t('approvals.batch.codeHint') || 'One 2FA code validates them all.'}</p>
+        </div>
+      ),
+      confirmLabel: t('approvals.batch.confirm') || 'Validate',
+      cancelLabel: t('common.back') || 'Back',
+    }))) return;
+    setBatchBusy(true);
+    try {
+      const r = await pendingActionsApi.decideMany(ids.slice(0, PENDING_ACTION_BATCH_MAX));
+      setSelected(new Set());
+      if (r.skipped.length === 0) toast.success(t('approvals.batch.done', { count: r.decided.length, defaultValue: '{{count}} request(s) validated: the agent can now run them.' }));
+      else toast(t('approvals.batch.partial', { count: r.decided.length, skipped: r.skipped.length, defaultValue: '{{count}} validated, {{skipped}} left as they were (expired or no longer yours to decide).' }));
+    } catch (err) {
+      if (!isStepUpHandled(err)) toast.error(apiErrorMessage(err, t('approvals.actionFailed') || 'The decision failed'));
+    } finally {
+      setBatchBusy(false);
+      await load(false);
+    }
+  };
+
   const tabs: SegmentedTab<PendingActionTab>[] = [
     {
       id: 'todo', label: t('approvals.tabs.todo') || 'To handle', icon: <Inbox size={14} />,
@@ -228,7 +274,7 @@ export function ApprovalsPage() {
     { id: 'history', label: t('approvals.tabs.history') || 'History', icon: <History size={14} /> },
   ];
 
-  const card = (a: PendingAction, highlighted = false) => {
+  const card = (a: PendingAction, highlighted = false, selectable = false) => {
     const status = shownStatus(a);
     const pending = status === 'pending';
     const expiringSoon = pending && new Date(a.expiresAt).getTime() - Date.now() < 5 * 60_000;
@@ -246,6 +292,15 @@ export function ApprovalsPage() {
         )}
       >
         <div className="flex items-start justify-between gap-3 max-sm:flex-col max-sm:items-stretch">
+          {selectable && (
+            <input
+              type="checkbox"
+              checked={selected.has(a.id)}
+              onChange={() => toggle(a.id)}
+              aria-label={t('approvals.batch.select', { id: a.id, defaultValue: 'Select request #{{id}}' })}
+              className="mt-1 h-4 w-4 shrink-0 accent-accent cursor-pointer max-sm:self-start"
+            />
+          )}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap mb-1">
               <StatusPill status={status} t={t} />
@@ -383,7 +438,38 @@ export function ApprovalsPage() {
         />
       ) : (
         <div className="space-y-2">
-          {items.filter((a) => !focused || a.id !== focused.id).map((a) => card(a))}
+          {decidableItems.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-bg-secondary px-3 py-2">
+              <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allTicked}
+                  onChange={() => setSelected(allTicked ? new Set() : new Set(decidableItems.map((a) => a.id)))}
+                  className="h-4 w-4 accent-accent cursor-pointer"
+                />
+                {t('approvals.batch.selectAll') || 'Select all'}
+              </label>
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={batchBusy || liveSelected.length === 0}
+                  onClick={() => { void decideMany(liveSelected); }}
+                  className="flex items-center gap-1 text-xs px-2.5 py-1 rounded border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50 coarse:min-h-10 coarse:px-3"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" /> {t('approvals.batch.validateSelected', { count: liveSelected.length, defaultValue: 'Validate the selection ({{count}})' })}
+                </button>
+                <button
+                  type="button"
+                  disabled={batchBusy}
+                  onClick={() => { void decideMany(decidableItems.map((a) => a.id)); }}
+                  className="flex items-center gap-1 text-xs px-2.5 py-1 rounded border border-accent/40 bg-accent text-white hover:bg-accent/90 disabled:opacity-50 coarse:min-h-10 coarse:px-3"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" /> {t('approvals.batch.validateAll', { count: decidableItems.length, defaultValue: 'Validate all ({{count}})' })}
+                </button>
+              </div>
+            </div>
+          )}
+          {items.filter((a) => !focused || a.id !== focused.id).map((a) => card(a, false, decidableItems.length > 1 && decidable(a)))}
         </div>
       )}
     </PageContainer>

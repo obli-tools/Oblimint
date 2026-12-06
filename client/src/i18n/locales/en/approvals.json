@@ -99,6 +99,18 @@
       "expired": "This request expired.",
       "notPending": "This request was already decided."
     },
-    "viaPersonalToken": "{{who}}, via the personal token « {{key}} »"
+    "viaPersonalToken": "{{who}}, via the personal token « {{key}} »",
+    "batch": {
+      "title": "Validate {{count}} request(s)?",
+      "approvalsIncluded": "Including {{count}} approval(s) of other people's requests.",
+      "codeHint": "One 2FA code validates them all.",
+      "confirm": "Validate",
+      "done": "{{count}} request(s) validated: the agent can now run them.",
+      "partial": "{{count}} validated, {{skipped}} left as they were (expired or no longer yours to decide).",
+      "select": "Select request #{{id}}",
+      "selectAll": "Select all",
+      "validateSelected": "Validate the selection ({{count}})",
+      "validateAll": "Validate all ({{count}})"
+    }
   }
 }

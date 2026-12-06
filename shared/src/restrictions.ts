@@ -375,6 +375,17 @@ export interface PendingAction {
 export type PendingActionTab = 'todo' | 'mine' | 'history';
 
 /** GET /api/pending-actions?tab= */
+/** Several decisions with one code (POST /pending-actions/decide-many). */
+export interface PendingActionBatchResult {
+  /** Requests confirmed / approved by this call. */
+  decided: PendingAction[];
+  /** Requests left as they were, with the error code each one gave (notFound, pendingActionExpired, notRequester…). */
+  skipped: Array<{ id: number; code: string }>;
+}
+
+/** Most requests decided by one call. */
+export const PENDING_ACTION_BATCH_MAX = 100;
+
 export interface PendingActionList {
   items: PendingAction[];
   /** Requests waiting for this viewer (confirmations + approvals he may give). */
