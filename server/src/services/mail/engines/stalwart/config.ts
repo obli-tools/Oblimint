@@ -225,6 +225,13 @@ export const INFO_EVENTS = ['auth.failed', 'auth.too-many-attempts'] as const;
 /** Recipients / senders per expression branch before splitting (keeps each expression bounded). */
 const EXPR_CHUNK = 200;
 const MAX_MESSAGE_MB = 100;
+/** Stalwart's default imap.request.max-size (50 MiB). */
+const IMAP_REQUEST_DEFAULT_BYTES = 50 * 1048576;
+
+/** imap.request.max-size for a platform ceiling in MiB: the message plus 1 MiB of command, at least Stalwart's default. */
+export function imapRequestMaxBytes(platformMaxMb: number): number {
+  return Math.max(IMAP_REQUEST_DEFAULT_BYTES, (platformMaxMb + 1) * 1048576);
+}
 
 // ── TOML primitives ──────────────────────────────────────────────────────────
 
@@ -576,6 +583,12 @@ export function renderStalwartConfig(input: StalwartRenderInput): StalwartRender
   // ── IMAP / sieve ──
   out.push('[imap.auth]');
   kv('allow-plain-text', 'false');
+  blank();
+  // IMAP command size (APPEND of a whole message: client « Sent » copies, migrations by
+  // imapsync): Stalwart's default (50 MiB) would refuse a message SMTP accepts once the
+  // platform ceiling is above it. Ceiling + 1 MiB for the command itself, never below the default.
+  out.push('[imap.request]');
+  kv('max-size', String(imapRequestMaxBytes(platformMax)));
   blank();
   out.push('[sieve.untrusted.limits]');
   // Forwarding: up to 20 targets (mail-core limit) + the autoresponder.

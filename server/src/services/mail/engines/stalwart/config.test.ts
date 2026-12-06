@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'crypto';
 import type { DesiredMailSettings } from '../../driver';
 import { MailDriverError } from '../../driver';
-import { certContainerPath, DYNAMIC_SETTINGS, isDynamicSetting, LOCAL_KEYS, renderStalwartConfig, REPORT_SEND_KEYS, tomlString, type StalwartRenderInput } from './config';
+import { certContainerPath, imapRequestMaxBytes, DYNAMIC_SETTINGS, isDynamicSetting, LOCAL_KEYS, renderStalwartConfig, REPORT_SEND_KEYS, tomlString, type StalwartRenderInput } from './config';
 import { renderSieveScript, sieveString } from './sieve';
 import { parseTomlLite, tomlGet, type TomlValue } from './testing';
 
@@ -70,6 +70,15 @@ test('stalwart config: valid TOML, deterministic, listeners and admin API', () =
   assert.equal(tomlGet(doc, 'store', 'rocksdb', 'path'), '/var/lib/stalwart/db');
   assert.equal(tomlGet(doc, 'store', 'blobs', 'path'), '/var/lib/stalwart/blobs');
   assert.equal(tomlGet(doc, 'imap', 'auth', 'allow-plain-text'), false);
+  assert.equal(tomlGet(doc, 'imap', 'request', 'max-size'), imapRequestMaxBytes(base.settings.maxMessageSizeMb));
+});
+
+test('stalwart config: imap.request.max-size follows the platform ceiling (APPEND of a big message)', () => {
+  assert.equal(imapRequestMaxBytes(25), 50 * 1048576);
+  assert.equal(imapRequestMaxBytes(50), 51 * 1048576);
+  assert.equal(imapRequestMaxBytes(100), 101 * 1048576);
+  const doc = parseTomlLite(renderStalwartConfig({ ...base, settings: { ...base.settings, maxMessageSizeMb: 60 } }).toml);
+  assert.equal(tomlGet(doc, 'imap', 'request', 'max-size'), 61 * 1048576);
 });
 
 test('stalwart config: MA1 — AUTH only on 587/465 over TLS, never on 25 nor on the relay port', () => {
