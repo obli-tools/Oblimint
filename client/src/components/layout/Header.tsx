@@ -7,6 +7,7 @@ import { useTenantStore } from '@/store/tenantStore';
 import { useUiStore } from '@/store/uiStore';
 import { useSocketStore } from '@/store/socketStore';
 import { NotificationCenter } from './NotificationCenter';
+import { HostStatsIndicator } from './HostStatsIndicator';
 import { TenantSwitcher } from './TenantSwitcher';
 import { Logo } from '@/components/common/Logo';
 import { IconButton } from '@/components/common/IconButton';
@@ -347,6 +348,9 @@ export function Header() {
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-3 max-md:gap-1.5">
+        {/* CPU / RAM / disk of the platform node (platform admin, master tenant) */}
+        <HostStatsIndicator />
+
         {/* Socket connection status dot */}
         <button
           onClick={socketStatus !== 'connected' ? () => window.location.reload() : undefined}
