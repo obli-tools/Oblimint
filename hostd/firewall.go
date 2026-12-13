@@ -306,6 +306,22 @@ const (
 	nftPreroutingPriority = -150
 )
 
+// hostEgressPorts: the only TCP ports of the node itself (any local address)
+// an account container may open a connection to: the edge (80 / 443) and the
+// AUTHENTICATED mail ports of the node's own mail server — submission (465 /
+// 587) and IMAPS (993) — so that an app reaches "mail.<its domain>" like any
+// mail client on the Internet does. Never 25 / 110 / 143 / 995 / 4190: no
+// unauthenticated delivery and no plain-text protocol from a tenant
+// container. The mail engine relays only for an authenticated session (MA2),
+// whatever the source address.
+var hostEgressPorts = []int{80, 443, 465, 587, 993}
+
+// hostMailEgressPorts: the mail ports of hostEgressPorts. Docker DNATs them
+// to the mail engine on the mail network (a private subnet): the strict
+// egress filter lets those DNAT-ed flows through (the destination checked in
+// prerouting was a local address).
+var hostMailEgressPorts = []int{465, 587, 993}
+
 // renderInput is everything the ruleset depends on (pure function input).
 type renderInput struct {
 	Global   *globalRules
@@ -611,7 +627,7 @@ func renderRuleset(in renderInput) string {
 	}
 
 	// hostDrops writes the "account networks → the host itself" drops for a
-	// destination match: only the edge ports, and only new connections
+	// destination match: only hostEgressPorts, and only new connections
 	// (replies to the hostd gateway are established).
 	hostDrops := func(dst string) {
 		for _, v6 := range []bool{false, true} {
@@ -624,7 +640,7 @@ func renderRuleset(in renderInput) string {
 				set, icmp = "@acct_nets6", "ipv6-icmp"
 			}
 			w.line(2, "%s saddr %s %sct state new meta l4proto != { tcp, %s } drop", m, set, dst, icmp)
-			w.line(2, "%s saddr %s %sct state new tcp dport != { 80, 443 } drop", m, set, dst)
+			w.line(2, "%s saddr %s %sct state new tcp dport != %s drop", m, set, dst, portList(hostEgressPorts))
 		}
 	}
 
@@ -703,11 +719,21 @@ func renderRuleset(in renderInput) string {
 		if egress == egressStrict {
 			// Per subnet: private destinations outside the account's own
 			// subnet and not explicitly allowed (panel network, resolvers).
+			// Exception: the node's own mail ports (hostMailEgressPorts)
+			// DNAT-ed by Docker to the mail engine — only a connection to a
+			// local address passed prerouting, and Docker DNATs nothing else
+			// to them. Three drops (this table never accepts): not DNAT-ed,
+			// DNAT-ed but not TCP, DNAT-ed to another original port.
+			strictDrops := func(base string) {
+				w.line(2, "%s ct status & dnat == 0 drop", base)
+				w.line(2, "%s ct status dnat meta l4proto != tcp drop", base)
+				w.line(2, "%s ct status dnat ct original proto-dst != %s drop", base, portList(hostMailEgressPorts))
+			}
 			for _, s := range noOverlap(subnets4) {
-				w.line(2, "ip saddr %s ct direction original ip daddr != %s ip daddr { %s } ip daddr != @egress_allow4 drop", s, s, prefixList(privateV4))
+				strictDrops(fmt.Sprintf("ip saddr %s ct direction original ip daddr != %s ip daddr { %s } ip daddr != @egress_allow4", s, s, prefixList(privateV4)))
 			}
 			for _, s := range noOverlap(subnets6) {
-				w.line(2, "ip6 saddr %s ct direction original ip6 daddr != %s ip6 daddr { %s } ip6 daddr != @egress_allow6 drop", s, s, prefixList(privateV6))
+				strictDrops(fmt.Sprintf("ip6 saddr %s ct direction original ip6 daddr != %s ip6 daddr { %s } ip6 daddr != @egress_allow6", s, s, prefixList(privateV6)))
 			}
 		}
 	}

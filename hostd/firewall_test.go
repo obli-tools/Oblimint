@@ -573,9 +573,9 @@ func TestRenderEgressToHostBeforeDNAT(t *testing.T) {
 		}
 		for _, want := range []string{
 			"type filter hook prerouting priority -150; policy accept;",
-			"ip saddr @acct_nets4 fib daddr type local ct state new tcp dport != { 80, 443 } drop",
+			"ip saddr @acct_nets4 fib daddr type local ct state new tcp dport != { 80, 443, 465, 587, 993 } drop",
 			"ip saddr @acct_nets4 fib daddr type local ct state new meta l4proto != { tcp, icmp } drop",
-			"ip6 saddr @acct_nets6 fib daddr type local ct state new tcp dport != { 80, 443 } drop",
+			"ip6 saddr @acct_nets6 fib daddr type local ct state new tcp dport != { 80, 443, 465, 587, 993 } drop",
 		} {
 			if !strings.Contains(chain, want) {
 				t.Errorf("%s: prerouting lacks %q:\n%s", mode, want, chain)

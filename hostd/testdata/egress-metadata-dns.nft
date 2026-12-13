@@ -15,12 +15,12 @@ table inet oblimint {
 	chain prerouting {
 		type filter hook prerouting priority -150; policy accept;
 		ip saddr @acct_nets4 fib daddr type local ct state new meta l4proto != { tcp, icmp } drop
-		ip saddr @acct_nets4 fib daddr type local ct state new tcp dport != { 80, 443 } drop
+		ip saddr @acct_nets4 fib daddr type local ct state new tcp dport != { 80, 443, 465, 587, 993 } drop
 	}
 	chain input {
 		type filter hook input priority -10; policy accept;
 		ip saddr @acct_nets4 ct state new meta l4proto != { tcp, icmp } drop
-		ip saddr @acct_nets4 ct state new tcp dport != { 80, 443 } drop
+		ip saddr @acct_nets4 ct state new tcp dport != { 80, 443, 465, 587, 993 } drop
 	}
 	chain forward {
 		type filter hook forward priority -10; policy accept;

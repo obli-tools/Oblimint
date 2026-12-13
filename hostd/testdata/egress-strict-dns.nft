@@ -24,12 +24,12 @@ table inet oblimint {
 	chain prerouting {
 		type filter hook prerouting priority -150; policy accept;
 		ip saddr @acct_nets4 fib daddr type local ct state new meta l4proto != { tcp, icmp } drop
-		ip saddr @acct_nets4 fib daddr type local ct state new tcp dport != { 80, 443 } drop
+		ip saddr @acct_nets4 fib daddr type local ct state new tcp dport != { 80, 443, 465, 587, 993 } drop
 	}
 	chain input {
 		type filter hook input priority -10; policy accept;
 		ip saddr @acct_nets4 ct state new meta l4proto != { tcp, icmp } drop
-		ip saddr @acct_nets4 ct state new tcp dport != { 80, 443 } drop
+		ip saddr @acct_nets4 ct state new tcp dport != { 80, 443, 465, 587, 993 } drop
 	}
 	chain forward {
 		type filter hook forward priority -10; policy accept;
@@ -38,6 +38,8 @@ table inet oblimint {
 		ip saddr @acct_nets4 ct direction original ip daddr 169.254.0.0/16 ip daddr != @meta_dns4 drop
 		ip saddr @acct_nets4 ct direction original ip daddr @meta_dns4 meta l4proto != { tcp, udp } drop
 		ip saddr @acct_nets4 ct direction original ip daddr @meta_dns4 th dport != 53 drop
-		ip saddr 172.20.0.0/16 ct direction original ip daddr != 172.20.0.0/16 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } ip daddr != @egress_allow4 drop
+		ip saddr 172.20.0.0/16 ct direction original ip daddr != 172.20.0.0/16 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } ip daddr != @egress_allow4 ct status & dnat == 0 drop
+		ip saddr 172.20.0.0/16 ct direction original ip daddr != 172.20.0.0/16 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } ip daddr != @egress_allow4 ct status dnat meta l4proto != tcp drop
+		ip saddr 172.20.0.0/16 ct direction original ip daddr != 172.20.0.0/16 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } ip daddr != @egress_allow4 ct status dnat ct original proto-dst != { 465, 587, 993 } drop
 	}
 }
