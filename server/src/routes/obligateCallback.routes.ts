@@ -15,6 +15,7 @@ import { auditService } from '../services/audit.service';
 import { dashboardService } from '../services/dashboard.service';
 import { forgetSessionUser } from '../middleware/sessionUserGuard';
 import { clientAddress } from '../utils/clientIp';
+import { ssoTotpFromAmr } from '../utils/ssoTotpFromAmr';
 import { logger } from '../utils/logger';
 import { requestPanelRole, type PanelHostRole } from '../services/panelHosts';
 
@@ -95,14 +96,15 @@ async function applySsoMemberships(
  */
 /**
  * How the user authenticated at Obligate (RFC 8176 amr, newer Obligate
- * builds): 'otp' present → a TOTP is enrolled there; a non-empty amr without
- * it → none. Absent (older Obligate): unknown, left as it is. Read by the
- * sensitive actions (an SSO approver needs a TOTP at Obligate).
+ * builds): 'otp' present → a TOTP is enrolled there; password alone → none;
+ * a passkey sign-in or no amr → unknown, left as it is (utils/ssoTotpFromAmr).
+ * Read by the sensitive actions (an SSO approver needs a TOTP at Obligate).
  */
 async function noteSsoTotpFromAmr(localUserId: number, amr: unknown): Promise<void> {
-  if (!Array.isArray(amr) || amr.length === 0) return;
+  const known = ssoTotpFromAmr(amr);
+  if (known === null) return;
   try {
-    await db('users').where({ id: localUserId, foreign_source: 'obligate' }).update({ sso_totp_enabled: amr.includes('otp') });
+    await db('users').where({ id: localUserId, foreign_source: 'obligate' }).update({ sso_totp_enabled: known });
   } catch { /* informational */ }
 }
 
